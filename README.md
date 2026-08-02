@@ -134,26 +134,17 @@ because the obvious check misses the kind of loss a crash actually produces.
 
 ## Building
 
-JDK 21 and Gradle 9.4.1 or later.
+JDK 21. Gradle comes from the wrapper.
 
 ```bash
-./gradlew assemble
+./gradlew build                 # compile, unit tests, plugin zips
+./gradlew internalClusterTest   # two-node in-process cluster tests
 ```
 
 Zips land in `tx-watcher/build/distributions/` and `tx-watcher-kafka/build/distributions/`.
 
-The build targets the latest OpenSearch release, since that is the only version with published
-`build-tools` and server artifacts. To build against `main`, publish it first:
-
-```bash
-cd /path/to/OpenSearch && ./gradlew publishToMavenLocal
-```
-
-```bash
-./gradlew assemble -Popensearch_version=3.8.0-SNAPSHOT
-```
-
-Every OpenSearch API this uses exists in both, so the default is a faithful check.
+[docs/development.md](docs/development.md) covers running a node with the plugin, building against
+OpenSearch `main`, the test layout, and the traps worth knowing before changing anything.
 
 ## Writing another sink
 
@@ -165,7 +156,11 @@ costs an afternoon.
 
 ## More
 
-- [docs/capture-modes.md](docs/capture-modes.md) explains the three modes and what `searchable`
+- [docs/design.md](docs/design.md) explains why it is built this way, including what was
+  considered and rejected.
+- [docs/development.md](docs/development.md) is the developer guide: setup, build, test layout,
+  gotchas.
+- [docs/capture-modes.md](docs/capture-modes.md) explains the two modes and what `searchable`
   actually promises.
 - [docs/delivery.md](docs/delivery.md) covers loss, gap detection, and the measured crash numbers.
 - [docs/request-id.md](docs/request-id.md) covers what OpenSearch enforces on the header, including
