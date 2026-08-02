@@ -1,0 +1,39 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Plugin A: captures landed writes and dispatches them to sinks.
+ */
+
+apply plugin: 'opensearch.opensearchplugin'
+
+opensearchplugin {
+  name = 'tx-watcher'
+  description = 'Reports document writes that landed, correlated to the X-Request-Id of the originating request'
+  classname = 'org.opensearch.txwatcher.TxWatcherPlugin'
+  licenseFile = rootProject.file('LICENSE')
+  noticeFile = rootProject.file('NOTICE.txt')
+}
+
+dependencies {
+  // 'api', so the SPI jar lands in the plugin zip next to this plugin's own jar.
+  //
+  // Deliberately NOT packaged into the zip's top-level 'shared/' directory, even though
+  // opensearch-plugin would install that to plugins/lib/tx-watcher/ and PluginsService would then
+  // expose only those jars to extending plugins. That path defines the SPI classes twice, once in
+  // this plugin's own URLClassLoader (which covers plugins/lib/<name>/ as well) and once in the
+  // lib-only loader handed to extending plugins, so the cast in PluginsService#createExtension
+  // fails with a ClassCastException at startup. With no 'shared/' directory, libUrls is empty,
+  // PluginsService falls back to this plugin's full classloader, and every SPI class has exactly
+  // one definition. The cost is that extending plugins can also see tx-watcher's internals; every
+  // in-tree extensible plugin makes the same trade.
+  api project(':tx-watcher-spi')
+
+}
+
+// Out-of-tree plugins do not carry OpenSearch's in-repo license and audit metadata.
+tasks.named('dependencyLicenses').configure { enabled = false }
+tasks.named('thirdPartyAudit').configure { enabled = false }
+tasks.named('loggerUsageCheck').configure { enabled = false }
+tasks.named('validateNebulaPom').configure { enabled = false }
+tasks.named('forbiddenApisMain').configure { enabled = false }
+tasks.named('forbiddenApisTest').configure { enabled = false }
