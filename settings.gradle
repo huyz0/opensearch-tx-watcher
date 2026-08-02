@@ -2,3 +2,4 @@ rootProject.name = 'opensearch-tx-watcher'
 
 include 'tx-watcher-spi'
 include 'tx-watcher'
+include 'tx-watcher-kafka'

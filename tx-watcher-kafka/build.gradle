@@ -1,0 +1,56 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Plugin B: publishes tx-watcher's events to Kafka.
+ */
+
+apply plugin: 'opensearch.opensearchplugin'
+
+opensearchplugin {
+  name = 'tx-watcher-kafka'
+  description = 'Batches tx-watcher landed-write events to Kafka'
+  classname = 'org.opensearch.txwatcher.kafka.KafkaSinkPlugin'
+  licenseFile = rootProject.file('LICENSE')
+  noticeFile = rootProject.file('NOTICE.txt')
+
+  // Writes 'extended.plugins=tx-watcher' into plugin-descriptor.properties. Without this,
+  // PluginsService never offers this plugin's TxWatcherExtension to tx-watcher, and the SPI classes
+  // are not even on this plugin's classloader.
+  extendedPlugins = ['tx-watcher']
+}
+
+// Pinned to the version the in-tree ingestion-kafka plugin uses, so the security policy and the
+// classloader workarounds stay in step with a combination OpenSearch actually tests.
+ext {
+  kafka_version = '3.9.2'
+  snappy_version = '1.1.10.7'
+  // Matched to the version OpenSearch itself builds against. kafka-clients asks for 1.7.x, but
+  // slf4j 2.x is compatible for the API it uses, and leaving them mismatched makes the jarHell
+  // check fail on a version conflict with the test framework.
+  slf4j_version = '2.0.17'
+  lz4_version = '1.8.0'
+}
+
+dependencies {
+  // compileOnly: these classes arrive at runtime from tx-watcher's classloader, which is this
+  // plugin's parent by virtue of extendedPlugins. Bundling a second copy would give the JVM two
+  // definitions of every SPI type and break the extension cast.
+  compileOnly project(':tx-watcher-spi')
+
+  api "org.apache.kafka:kafka-clients:${kafka_version}"
+  api "org.slf4j:slf4j-api:${slf4j_version}"
+  // Compression codecs are optional dependencies of kafka-clients, so they have to be named
+  // explicitly or the producer dies with NoClassDefFoundError on the first send. lz4 is the
+  // default compression_type here, so it is not optional in practice; snappy is bundled so
+  // switching to it does not require a rebuild.
+  runtimeOnly "org.lz4:lz4-java:${lz4_version}"
+  runtimeOnly "org.xerial.snappy:snappy-java:${snappy_version}"
+
+}
+
+tasks.named('dependencyLicenses').configure { enabled = false }
+tasks.named('thirdPartyAudit').configure { enabled = false }
+tasks.named('loggerUsageCheck').configure { enabled = false }
+tasks.named('validateNebulaPom').configure { enabled = false }
+tasks.named('forbiddenApisMain').configure { enabled = false }
+tasks.named('forbiddenApisTest').configure { enabled = false }

@@ -1,0 +1,32 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Permissions the Kafka producer needs. Modelled on the in-tree ingestion-kafka plugin's policy,
+ * which covers the same client library.
+ */
+
+grant {
+  // Kafka registers producer metrics as MBeans on construction.
+  permission javax.management.MBeanServerPermission "createMBeanServer";
+  permission javax.management.MBeanTrustPermission "register";
+  permission javax.management.MBeanPermission "*", "*";
+  permission java.lang.management.ManagementPermission "monitor";
+
+  // Broker connections, plus the DNS lookups to find them.
+  permission java.net.SocketPermission "*", "connect";
+  permission java.net.SocketPermission "*", "resolve";
+
+  // The producer runs its own sender thread.
+  permission java.lang.RuntimePermission "modifyThread";
+  permission java.lang.RuntimePermission "modifyThreadGroup";
+
+  // Serializer and partitioner classes are resolved reflectively through the context classloader.
+  permission java.lang.RuntimePermission "setContextClassLoader";
+  permission java.lang.RuntimePermission "getClassLoader";
+  permission java.lang.RuntimePermission "accessDeclaredMembers";
+  permission java.lang.reflect.ReflectPermission "suppressAccessChecks";
+
+  // Native compression codecs unpack to a temp directory on first use.
+  permission java.lang.RuntimePermission "loadLibrary.*";
+  permission java.io.FilePermission "${java.io.tmpdir}${/}-", "read,write,delete";
+};
