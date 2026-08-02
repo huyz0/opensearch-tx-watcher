@@ -1,0 +1,47 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+buildscript {
+  ext {
+    opensearch_version = System.getProperty('opensearch.version', project.property('opensearch_version'))
+    // OpenSearch refuses to load a plugin whose descriptor version does not match the node, so the
+    // plugin version always carries the OpenSearch version it was built against.
+    plugin_version = "${project.property('tx_watcher_version')}.0"
+  }
+  repositories {
+    mavenLocal()
+    maven { url = uri('https://central.sonatype.com/repository/maven-snapshots/') }
+    maven { url = uri('https://aws.oss.sonatype.org/content/repositories/snapshots') }
+    mavenCentral()
+  }
+  dependencies {
+    classpath "org.opensearch.gradle:build-tools:${opensearch_version}"
+  }
+}
+
+allprojects {
+  group = 'org.opensearch.txwatcher'
+  version = "${plugin_version}-SNAPSHOT"
+
+  repositories {
+    mavenLocal()
+    maven { url = uri('https://central.sonatype.com/repository/maven-snapshots/') }
+    maven { url = uri('https://aws.oss.sonatype.org/content/repositories/snapshots') }
+    mavenCentral()
+  }
+}
+
+subprojects {
+  apply plugin: 'java'
+
+  java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+
+  tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all' << '-Xlint:-processing'
+  }
+}

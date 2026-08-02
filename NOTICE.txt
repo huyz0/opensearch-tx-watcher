@@ -1,0 +1,7 @@
+opensearch-tx-watcher
+Copyright 2026 opensearch-tx-watcher contributors
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This product includes software developed by the OpenSearch project
+(https://opensearch.org/).
