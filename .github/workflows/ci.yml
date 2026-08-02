@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          # OpenSearch 3.x requires 21 to compile; the build refuses anything older.
+          java-version: '21'
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Unit tests, jar hell, testing conventions and the plugin zips.
+      - name: Build
+        run: ./gradlew build --stacktrace
+
+      # Real two-node clusters in-process. Slower than the unit tests and the reason
+      # the timeout above is generous.
+      - name: Cluster tests
+        run: ./gradlew internalClusterTest --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/**
+            **/build/test-results/**
+          retention-days: 7
+
+      - name: Upload plugin zips
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-zips
+          path: '**/build/distributions/*.zip'
+          retention-days: 7

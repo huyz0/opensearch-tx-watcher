@@ -1,0 +1,24 @@
+name: Shellcheck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: Lint harness scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The harnesses under tools/ cannot run in CI: they need Docker, a real OpenSearch
+      # tarball and several minutes each. Linting them at least keeps them from rotting.
+      - name: Shellcheck
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          shellcheck --severity=warning tools/*.sh
