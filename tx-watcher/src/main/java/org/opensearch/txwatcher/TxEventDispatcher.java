@@ -47,8 +47,17 @@ final class TxEventDispatcher implements Closeable {
     private final AtomicLong dispatched = new AtomicLong();
     private final AtomicLong sinkErrors = new AtomicLong();
 
+    /**
+     * Serialises delivery. drain() runs on a scheduled thread and close() on whichever thread is
+     * shutting the node down, and cancelling the scheduled task does not wait for a run already in
+     * progress. Without this, a sink could see two concurrent accept() calls, and the Kafka sink
+     * could have its producer closed underneath an in-flight send.
+     */
+    private final Object deliveryLock = new Object();
+
     private volatile Scheduler.Cancellable drainTask;
     private volatile TimeValue scheduledLinger;
+    private volatile int maxEventsPerBatch;
     private volatile boolean closed;
 
     TxEventDispatcher(Settings settings, ThreadPool threadPool, ClusterService clusterService, List<TxEventSink> sinks) {
@@ -59,6 +68,12 @@ final class TxEventDispatcher implements Closeable {
     }
 
     void start() {
+        // Both settings are registered rather than read on demand. ClusterService#getSettings
+        // returns the node's settings, not live cluster settings, so reading it per drain would
+        // ignore every _cluster/settings update and make the Dynamic property a lie.
+        this.maxEventsPerBatch = TxWatcherSettings.BATCH_MAX_EVENTS.get(clusterService.getSettings());
+        clusterService.getClusterSettings()
+            .addSettingsUpdateConsumer(TxWatcherSettings.BATCH_MAX_EVENTS, value -> this.maxEventsPerBatch = value);
         reschedule(TxWatcherSettings.BATCH_LINGER.get(clusterService.getSettings()));
         clusterService.getClusterSettings().addSettingsUpdateConsumer(TxWatcherSettings.BATCH_LINGER, this::reschedule);
     }
@@ -99,7 +114,7 @@ final class TxEventDispatcher implements Closeable {
         if (closed) {
             return;
         }
-        final int maxEvents = TxWatcherSettings.BATCH_MAX_EVENTS.get(clusterService.getSettings());
+        final int maxEvents = maxEventsPerBatch;
         List<TxEvent> batch = new ArrayList<>(Math.min(maxEvents, queue.size()));
         // Loop so that a backlog larger than one batch drains over consecutive batches within the
         // same tick, instead of waiting a full linger interval per batch.
@@ -114,14 +129,18 @@ final class TxEventDispatcher implements Closeable {
     }
 
     private void deliver(List<TxEvent> batch) {
-        for (TxEventSink sink : sinks) {
-            try {
-                sink.accept(batch);
-                dispatched.addAndGet(batch.size());
-            } catch (Exception e) {
-                sinkErrors.incrementAndGet();
-                logger.warn(() -> "tx-watcher sink [" + sink.name() + "] rejected a batch of " + batch.size(), e);
+        synchronized (deliveryLock) {
+            for (TxEventSink sink : sinks) {
+                try {
+                    sink.accept(batch);
+                } catch (Exception e) {
+                    sinkErrors.incrementAndGet();
+                    logger.warn(() -> "tx-watcher sink [" + sink.name() + "] rejected a batch of " + batch.size(), e);
+                }
             }
+            // Counted once per event, not once per sink, so the number stays comparable with
+            // accepted() and dropped() however many sinks are installed.
+            dispatched.addAndGet(batch.size());
         }
     }
 
@@ -160,16 +179,20 @@ final class TxEventDispatcher implements Closeable {
         if (tail.isEmpty() == false) {
             deliver(List.copyOf(tail));
         }
-        for (TxEventSink sink : sinks) {
-            try {
-                sink.flush();
-            } catch (Exception e) {
-                logger.warn(() -> "tx-watcher sink [" + sink.name() + "] failed to flush on shutdown", e);
-            }
-            try {
-                sink.close();
-            } catch (Exception e) {
-                logger.warn(() -> "tx-watcher sink [" + sink.name() + "] failed to close", e);
+        // Under the same lock as deliver(), so a drain still in flight finishes before any sink is
+        // flushed or closed.
+        synchronized (deliveryLock) {
+            for (TxEventSink sink : sinks) {
+                try {
+                    sink.flush();
+                } catch (Exception e) {
+                    logger.warn(() -> "tx-watcher sink [" + sink.name() + "] failed to flush on shutdown", e);
+                }
+                try {
+                    sink.close();
+                } catch (Exception e) {
+                    logger.warn(() -> "tx-watcher sink [" + sink.name() + "] failed to close", e);
+                }
             }
         }
     }

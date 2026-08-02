@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.common.unit.TimeValue;
 import org.opensearch.core.index.shard.ShardId;
 import org.opensearch.index.engine.Engine;
 import org.opensearch.index.shard.IndexEventListener;
@@ -83,6 +84,7 @@ final class SearchableTracker implements IndexingOperationListener, IndexEventLi
     private final Map<ShardId, ShardBuffer> buffers = new ConcurrentHashMap<>();
 
     private volatile Scheduler.Cancellable sweeper;
+    private volatile TimeValue maxHold;
     private volatile boolean closed;
 
     SearchableTracker(ClusterService clusterService, ThreadPool threadPool, TxEventDispatcher dispatcher, CaptureFilter captureFilter) {
@@ -93,11 +95,28 @@ final class SearchableTracker implements IndexingOperationListener, IndexEventLi
     }
 
     void start() {
-        // Sweep at a fraction of max_hold so the timeout is roughly honoured without a per-event timer.
-        var period = TxWatcherSettings.SEARCHABLE_MAX_HOLD.get(clusterService.getSettings());
+        applyMaxHold(TxWatcherSettings.SEARCHABLE_MAX_HOLD.get(clusterService.getSettings()));
+        // Registered rather than read on demand. ClusterService#getSettings returns the node's
+        // settings, not live cluster settings, so reading it per sweep would silently ignore every
+        // _cluster/settings update and make the setting's Dynamic property a lie.
+        clusterService.getClusterSettings().addSettingsUpdateConsumer(TxWatcherSettings.SEARCHABLE_MAX_HOLD, this::applyMaxHold);
+    }
+
+    /**
+     * Sweeps at a quarter of max_hold, so an event is released somewhere between max_hold and
+     * 1.25x max_hold rather than needing a timer per event.
+     */
+    private synchronized void applyMaxHold(TimeValue value) {
+        if (closed || value.equals(maxHold)) {
+            return;
+        }
+        maxHold = value;
+        if (sweeper != null) {
+            sweeper.cancel();
+        }
         sweeper = threadPool.scheduleWithFixedDelay(
             this::sweepStale,
-            org.opensearch.common.unit.TimeValue.timeValueMillis(Math.max(1000L, period.millis() / 4)),
+            TimeValue.timeValueMillis(Math.max(1000L, value.millis() / 4)),
             ThreadPool.Names.GENERIC
         );
     }
@@ -150,6 +169,14 @@ final class SearchableTracker implements IndexingOperationListener, IndexEventLi
         record(shardId, delete.id(), op, result);
     }
 
+    /**
+     * No filtering of {@code MAPPING_UPDATE_REQUIRED} is needed, which is not obvious from
+     * {@code TransportShardBulkAction}: it applies the mapping and retries the operation, so the
+     * write does reach the engine twice. But {@code IndexShard#applyIndexOperation} returns the
+     * mapping-update result straight after parsing the document and never calls the inner
+     * {@code index(...)}, which is the only thing that fires this listener. The aborted attempt is
+     * therefore invisible here. {@code testDynamicMappingUpdateDoesNotDuplicateEvents} pins that.
+     */
     private boolean shouldSkip(ShardId shardId, Engine.Operation.Origin origin) {
         // PRIMARY only: this listener also fires on replicas and during peer recovery and translog
         // replay, which would multiply every write by the replica count and replay history on
@@ -268,14 +295,14 @@ final class SearchableTracker implements IndexingOperationListener, IndexEventLi
         if (closed) {
             return;
         }
-        final long maxHold = TxWatcherSettings.SEARCHABLE_MAX_HOLD.get(clusterService.getSettings()).millis();
+        final long holdMillis = maxHold.millis();
         final long now = threadPool.relativeTimeInMillis();
         for (ShardBuffer buffer : buffers.values()) {
             long oldest;
             synchronized (buffer) {
                 oldest = buffer.oldestMillis;
             }
-            if (oldest != 0L && now - oldest >= maxHold) {
+            if (oldest != 0L && now - oldest >= holdMillis) {
                 releaseAll(buffer, TxVisibility.VISIBILITY_TIMED_OUT);
             }
         }
