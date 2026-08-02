@@ -5,6 +5,9 @@
  */
 
 apply plugin: 'opensearch.opensearchplugin'
+// Cluster tests live in src/internalClusterTest and run via ./gradlew internalClusterTest. The
+// plain 'test' task only picks up *Tests classes, so an *IT in src/test is silently skipped.
+apply plugin: 'opensearch.internal-cluster-test'
 apply from: rootProject.file('gradle/opensearch-test-agent.gradle')
 
 opensearchplugin {
@@ -31,6 +34,8 @@ dependencies {
 
   testImplementation "org.opensearch.test:framework:${opensearch_version}"
   testRuntimeOnly "org.opensearch:opensearch-agent-bootstrap:${opensearch_version}"
+  internalClusterTestImplementation "org.opensearch.test:framework:${opensearch_version}"
+  internalClusterTestRuntimeOnly "org.opensearch:opensearch-agent-bootstrap:${opensearch_version}"
 }
 
 // Out-of-tree plugins do not carry OpenSearch's in-repo license and audit metadata.
