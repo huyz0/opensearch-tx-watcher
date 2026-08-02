@@ -1,0 +1,39 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Wires OpenSearch 3.x's java agent into the test JVMs.
+ *
+ * OpenSearch replaced the security manager with a java agent, and test:framework's
+ * BootstrapForTesting touches AgentPolicy in a static initialiser. test:framework depends on the
+ * bootstrap classes only as compileOnly, so an out-of-tree project has to supply them itself or
+ * every single test fails before it runs, with a NoClassDefFoundError that says nothing about the
+ * real cause.
+ *
+ * The staging copy is not optional. The agent jar's manifest declares
+ *   Boot-Class-Path: opensearch-agent-bootstrap-<v>.jar byte-buddy-<v>.jar
+ * and the JVM resolves those names relative to the directory containing the agent jar. Pointed at
+ * the Gradle cache, where each artifact sits in its own hashed directory, the agent fails at
+ * premain.
+ */
+
+configurations {
+  opensearchAgent
+}
+
+dependencies {
+  opensearchAgent "org.opensearch:opensearch-agent:${opensearch_version}"
+}
+
+def agentStageDir = layout.buildDirectory.dir('opensearch-agent')
+
+tasks.register('stageOpenSearchAgent', Copy) {
+  from configurations.opensearchAgent
+  into agentStageDir
+}
+
+ext.opensearchAgentJvmArg = { "-javaagent:${agentStageDir.get().file("opensearch-agent-${opensearch_version}.jar").asFile}" }
+
+tasks.withType(Test).configureEach {
+  dependsOn 'stageOpenSearchAgent'
+  jvmArgs += ["-javaagent:${-> agentStageDir.get().file("opensearch-agent-${opensearch_version}.jar").asFile}"]
+}

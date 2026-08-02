@@ -5,6 +5,7 @@
  */
 
 apply plugin: 'opensearch.opensearchplugin'
+apply from: rootProject.file('gradle/opensearch-test-agent.gradle')
 
 opensearchplugin {
   name = 'tx-watcher-kafka'
@@ -46,6 +47,9 @@ dependencies {
   runtimeOnly "org.lz4:lz4-java:${lz4_version}"
   runtimeOnly "org.xerial.snappy:snappy-java:${snappy_version}"
 
+  testImplementation "org.opensearch.test:framework:${opensearch_version}"
+  testRuntimeOnly "org.opensearch:opensearch-agent-bootstrap:${opensearch_version}"
+  testImplementation project(':tx-watcher-spi')
 }
 
 tasks.named('dependencyLicenses').configure { enabled = false }
