@@ -14,6 +14,7 @@ import org.opensearch.core.common.io.stream.NamedWriteableRegistry;
 import org.opensearch.core.xcontent.NamedXContentRegistry;
 import org.opensearch.env.Environment;
 import org.opensearch.env.NodeEnvironment;
+import org.opensearch.index.IndexModule;
 import org.opensearch.node.Node;
 import org.opensearch.plugins.ActionPlugin;
 import org.opensearch.plugins.ExtensiblePlugin;
@@ -44,7 +45,7 @@ import java.util.function.Supplier;
  * transport to data nodes, and stamps it onto every {@code Task}. We only have to read it.
  *
  * <p>Where the event is captured depends on {@code tx_watcher.mode}; see
- * {@link TxWatcherSettings.Mode}. Only the coordinating-node mode is wired up here.
+ * {@link TxWatcherSettings.Mode}.
  */
 public class TxWatcherPlugin extends Plugin implements ActionPlugin, ExtensiblePlugin {
 
@@ -58,6 +59,7 @@ public class TxWatcherPlugin extends Plugin implements ActionPlugin, ExtensibleP
     private volatile ClusterService clusterService;
     private volatile CaptureFilter captureFilter;
     private volatile TxEventDispatcher dispatcher;
+    private volatile SearchableTracker searchableTracker;
 
     @Override
     public List<Setting<?>> getSettings() {
@@ -115,7 +117,10 @@ public class TxWatcherPlugin extends Plugin implements ActionPlugin, ExtensibleP
         this.dispatcher = new TxEventDispatcher(environment.settings(), threadPool, clusterService, sinks);
         this.dispatcher.start();
 
-        return List.of(dispatcher);
+        this.searchableTracker = new SearchableTracker(clusterService, threadPool, dispatcher, captureFilter);
+        this.searchableTracker.start();
+
+        return List.of(dispatcher, searchableTracker);
     }
 
     @Override
@@ -127,6 +132,18 @@ public class TxWatcherPlugin extends Plugin implements ActionPlugin, ExtensibleP
             return List.of();
         }
         return List.of(new AckedWriteFilter(clusterService, dispatcher, captureFilter));
+    }
+
+    @Override
+    public void onIndexModule(IndexModule indexModule) {
+        if (searchableTracker == null) {
+            return;
+        }
+        // Registered unconditionally rather than only for Mode.SEARCHABLE. Index modules are built
+        // when indices are created, long before an operator might flip the mode at runtime, and the
+        // listeners short-circuit cheaply when the mode is something else.
+        indexModule.addIndexEventListener(searchableTracker);
+        indexModule.addIndexOperationListener(searchableTracker);
     }
 
     /**
@@ -147,6 +164,9 @@ public class TxWatcherPlugin extends Plugin implements ActionPlugin, ExtensibleP
 
     @Override
     public void close() throws IOException {
+        if (searchableTracker != null) {
+            searchableTracker.close();
+        }
         if (dispatcher != null) {
             dispatcher.close();
         }
