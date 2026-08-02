@@ -1,0 +1,21 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The contract between tx-watcher and the plugins that extend it.
+ *
+ * Plain java-library, not an OpenSearch plugin: it produces a jar that ships inside tx-watcher's
+ * own plugin zip and that extending plugins compile against. Keep its dependency surface as close
+ * to zero as possible, because every type here is one an extending plugin is forced to see.
+ */
+
+apply plugin: 'java-library'
+
+dependencies {
+  // compileOnly, never api: the OpenSearch classes are supplied by the node at runtime. Pulling
+  // the server jar into a downstream plugin's runtime classpath would be jar hell.
+  compileOnly "org.opensearch:opensearch:${opensearch_version}"
+}
+
+jar {
+  archiveBaseName = 'tx-watcher-spi'
+}
