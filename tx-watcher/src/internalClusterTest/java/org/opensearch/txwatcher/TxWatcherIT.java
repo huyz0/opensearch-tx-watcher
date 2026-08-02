@@ -203,6 +203,41 @@ public class TxWatcherIT extends OpenSearchIntegTestCase {
         assertEquals("both shards should have been exercised", 2, nodesPerShard.size());
     }
 
+    /**
+     * A write that needs a dynamic mapping update runs twice: the first attempt returns
+     * MAPPING_UPDATE_REQUIRED with an unassigned sequence number, the mapping is applied, and the
+     * operation is retried. It looks like it should produce a duplicate event, and it does not,
+     * because IndexShard#applyIndexOperation returns the mapping-update result straight after
+     * parsing and never reaches the inner index(...) that fires the listener.
+     *
+     * <p>That is a load-bearing detail of someone else's code, so it is pinned here rather than
+     * assumed. Each document carries a distinct new field, so every one triggers an update.
+     */
+    public void testDynamicMappingUpdateDoesNotDuplicateEvents() throws Exception {
+        setMode(TxWatcherSettings.Mode.SEARCHABLE);
+        createReplicatedIndex();
+
+        String node = coordinator();
+        ThreadContext threadContext = internalCluster().getInstance(ThreadPool.class, node).getThreadContext();
+        Client client = internalCluster().client(node);
+        try (ThreadContext.StoredContext ignored = threadContext.stashContext()) {
+            threadContext.putHeader(Task.X_REQUEST_ID, "req-mapping");
+            for (int i = 0; i < 20; i++) {
+                client.prepareIndex(INDEX).setId("map-" + i).setSource("field_" + i, i).get();
+            }
+        }
+
+        List<TxEvent> events = awaitEvents(20);
+        assertEquals("one event per document despite the mapping-update retry", 20, events.size());
+        assertEquals(20, events.stream().map(TxEvent::docId).collect(Collectors.toSet()).size());
+        // The aborted attempt carries an unassigned sequence number, so a leaked event shows up here.
+        assertTrue(
+            "no event may carry an unassigned seq_no, got " + events.stream().map(TxEvent::seqNo).sorted().toList(),
+            events.stream().allMatch(e -> e.seqNo() >= 0)
+        );
+        assertTrue(events.stream().allMatch(e -> e.op() == TxOp.CREATED));
+    }
+
     public void testOperationTypesAndMissingRequestId() throws Exception {
         setMode(TxWatcherSettings.Mode.ACKED);
         createReplicatedIndex();
